@@ -1,0 +1,15 @@
+# Swift & Xcode
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcuserstate
+*.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+# Generated App Iconset (keep AppIcon.icns or regenerate via scripts/generate_icon.swift)
+Resources/AppIcon.iconset/
+
+# macOS
+.DS_Store
+.agent/
+.vscode/
