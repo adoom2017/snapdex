@@ -101,6 +101,10 @@ public enum FTSFileScanner {
                 ino = UInt64(statp.pointee.st_ino)
             }
 
+            let appAlias: AppAliasInfo? = (isPackage && ext == "app")
+                ? AppAliasExtractor.extract(forAppPath: normalized)
+                : nil
+
             store.upsert(
                 normalizedPath: normalized,
                 name: name,
@@ -112,7 +116,9 @@ public enum FTSFileScanner {
                 ino: ino,
                 isDirectory: isDirectory,
                 isHidden: name.hasPrefix("."),
-                isPackage: isPackage
+                isPackage: isPackage,
+                localizedDisplayName: appAlias?.localizedDisplayName,
+                searchAliases: appAlias?.searchAliases ?? []
             )
 
             scannedCount += 1

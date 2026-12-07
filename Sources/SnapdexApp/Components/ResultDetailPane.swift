@@ -11,7 +11,7 @@ struct ResultDetailPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text(item.name)
+                Text(item.localizedDisplayName ?? item.name)
                     .font(.headline)
                     .lineLimit(2)
 
@@ -54,6 +54,9 @@ struct ResultDetailPane: View {
                     }
 
                     DetailSection(title: "基础属性") {
+                        if let localized = item.localizedDisplayName {
+                            DetailRow(label: "应用名称", value: localized)
+                        }
                         DetailRow(label: "完整路径", value: item.normalizedPath)
                         DetailRow(label: "大小", value: item.isDirectory ? "目录" : ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
                         DetailRow(label: "修改时间", value: item.modifiedAt.formatted(date: .abbreviated, time: .shortened))

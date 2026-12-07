@@ -166,6 +166,9 @@ public final class CompactIndexStore: @unchecked Sendable {
     private var extBuckets: [UInt16: [UInt32]] = [:]
     private var prefixBuckets: [[UInt32]] = Array(repeating: [], count: 256)
     private var seenTrigramScratch: Set<UInt32> = []
+    public private(set) var localizedDisplayNames: [UInt32: String] = [:]
+    public private(set) var searchAliasesBySlot: [UInt32: [String]] = [:]
+    private var appExtID: UInt16 = 0
 
     public init(
         directories: DirectoryPool = DirectoryPool(),
@@ -196,7 +199,9 @@ public final class CompactIndexStore: @unchecked Sendable {
         ino: UInt64,
         isDirectory: Bool,
         isHidden: Bool,
-        isPackage: Bool
+        isPackage: Bool,
+        localizedDisplayName: String? = nil,
+        searchAliases: [String] = []
     ) -> UInt32 {
         if let existingSlot = pathToSlot[normalizedPath] {
             let idx = Int(existingSlot)
@@ -204,18 +209,28 @@ public final class CompactIndexStore: @unchecked Sendable {
                 tombstones[idx] = true
                 activeCount -= 1
             }
+            localizedDisplayNames.removeValue(forKey: existingSlot)
+            searchAliasesBySlot.removeValue(forKey: existingSlot)
         }
 
         let slot = UInt32(records.count)
         let parentID = directories.intern(parentPath)
         let extID = extensions.intern(fileExtension)
+        if fileExtension.lowercased() == "app" {
+            appExtID = extID
+        }
         var flags: UInt8 = 0
         if isDirectory { flags |= CompactFileRecord.flagDirectory }
         if isHidden { flags |= CompactFileRecord.flagHidden }
         if isPackage { flags |= CompactFileRecord.flagPackage }
 
         let lowerName = name.lowercased()
-        let charMask = Self.computeCharMask(lowerName)
+        let lowerAliases = searchAliases.map { $0.lowercased() }.filter { !$0.isEmpty }
+        var charMask = Self.computeCharMask(lowerName)
+        for alias in lowerAliases {
+            charMask |= Self.computeCharMask(alias)
+        }
+
         let record = CompactFileRecord(
             slot: slot,
             parentID: parentID,
@@ -234,19 +249,40 @@ public final class CompactIndexStore: @unchecked Sendable {
         activeCount += 1
         pathToSlot[normalizedPath] = slot
 
+        if let localizedDisplayName, !localizedDisplayName.isEmpty {
+            localizedDisplayNames[slot] = localizedDisplayName
+        }
+        if !lowerAliases.isEmpty {
+            searchAliasesBySlot[slot] = lowerAliases
+        }
+
         extBuckets[extID, default: []].append(slot)
-        indexNameFeatures(lowerName: lowerName, slot: slot)
+        indexNameAndAliases(lowerName: lowerName, aliases: lowerAliases, slot: slot)
         return slot
     }
 
     /// Appends a prebuilt record during snapshot deserialization.
-    public func appendFromSnapshot(_ record: CompactFileRecord, fullPath: String) {
+    public func appendFromSnapshot(
+        _ record: CompactFileRecord,
+        fullPath: String,
+        localizedDisplayName: String? = nil,
+        searchAliases: [String] = []
+    ) {
         records.append(record)
         tombstones.append(false)
         activeCount += 1
         pathToSlot[fullPath] = record.slot
+        if extensions.extensionString(for: record.extID) == "app" {
+            appExtID = record.extID
+        }
+        if let localizedDisplayName, !localizedDisplayName.isEmpty {
+            localizedDisplayNames[record.slot] = localizedDisplayName
+        }
+        if !searchAliases.isEmpty {
+            searchAliasesBySlot[record.slot] = searchAliases
+        }
         extBuckets[record.extID, default: []].append(record.slot)
-        indexNameFeatures(lowerName: record.lowerName, slot: record.slot)
+        indexNameAndAliases(lowerName: record.lowerName, aliases: searchAliases, slot: record.slot)
     }
 
     public func remove(normalizedPath: String) {
@@ -508,53 +544,31 @@ public final class CompactIndexStore: @unchecked Sendable {
         if keywordBytes.isEmpty {
             score = 300
         } else {
-            let matched = record.lowerName.utf8.withContiguousStorageIfAvailable { haystack -> Float? in
-                var totalScore: Float = 0
-                for kb in keywordBytes {
-                    if let matchPos = Self.utf8FindBytes(kb, in: haystack) {
-                        if matchPos == 0 {
-                            totalScore += (haystack.count == kb.count) ? 1000 : 750
-                        } else {
-                            let prev = haystack[matchPos - 1]
-                            let isWordBoundary = !Self.isASCIIAlphaNumeric(prev)
-                            totalScore += isWordBoundary ? 550 : 400
-                        }
-                    } else if allowFuzzy, let fuzzy = Self.utf8SubsequenceScore(query: kb, in: haystack) {
-                        totalScore += fuzzy
-                    } else {
-                        return nil
-                    }
-                }
-                return totalScore
-            }
+            let aliases = searchAliasesBySlot[record.slot]
+            var totalScore: Float = 0
 
-            if let resolved = matched {
-                guard let validScore = resolved else { return nil }
-                score = validScore
-            } else {
-                // Fallback if UTF-8 storage isn't contiguous
-                let bytes = Array(record.lowerName.utf8)
-                let fallbackScore: Float? = bytes.withUnsafeBufferPointer { haystack in
-                    var totalScore: Float = 0
-                    for kb in keywordBytes {
-                        if let matchPos = Self.utf8FindBytes(kb, in: haystack) {
-                            if matchPos == 0 {
-                                totalScore += (haystack.count == kb.count) ? 1000 : 750
-                            } else {
-                                let prev = haystack[matchPos - 1]
-                                totalScore += Self.isASCIIAlphaNumeric(prev) ? 400 : 550
+            for kb in keywordBytes {
+                var bestForKeyword = Self.matchBytes(kb, in: record.lowerName, allowFuzzy: allowFuzzy)
+                if let aliases {
+                    for alias in aliases {
+                        if let aliasScore = Self.matchBytes(kb, in: alias, allowFuzzy: allowFuzzy) {
+                            if bestForKeyword == nil || aliasScore > bestForKeyword! {
+                                bestForKeyword = aliasScore
                             }
-                        } else if allowFuzzy, let fuzzy = Self.utf8SubsequenceScore(query: kb, in: haystack) {
-                            totalScore += fuzzy
-                        } else {
-                            return nil
                         }
                     }
-                    return totalScore
                 }
-                guard let validScore = fallbackScore else { return nil }
-                score = validScore
+                guard let matchedScore = bestForKeyword else {
+                    return nil
+                }
+                totalScore += matchedScore
             }
+            score = totalScore
+        }
+
+        // Boost `.app` bundles when searching by keyword so launchers surface apps first
+        if !keywordBytes.isEmpty && record.isPackage && appExtID != 0 && record.extID == appExtID {
+            score += 150
         }
 
         // Recency boost (0..80)
@@ -573,18 +587,54 @@ public final class CompactIndexStore: @unchecked Sendable {
         return score
     }
 
+    @inline(__always)
+    private static func matchBytes(_ needle: [UInt8], in target: String, allowFuzzy: Bool) -> Float? {
+        let result = target.utf8.withContiguousStorageIfAvailable { haystack -> Float? in
+            if let matchPos = utf8FindBytes(needle, in: haystack) {
+                if matchPos == 0 {
+                    return (haystack.count == needle.count) ? 1000 : 750
+                }
+                let prev = haystack[matchPos - 1]
+                return isASCIIAlphaNumeric(prev) ? 400 : 550
+            }
+            if allowFuzzy {
+                return utf8SubsequenceScore(query: needle, in: haystack)
+            }
+            return nil
+        }
+        if let resolved = result {
+            return resolved
+        }
+        let bytes = Array(target.utf8)
+        return bytes.withUnsafeBufferPointer { haystack in
+            if let matchPos = utf8FindBytes(needle, in: haystack) {
+                if matchPos == 0 {
+                    return (haystack.count == needle.count) ? 1000 : 750
+                }
+                let prev = haystack[matchPos - 1]
+                return isASCIIAlphaNumeric(prev) ? 400 : 550
+            }
+            if allowFuzzy {
+                return utf8SubsequenceScore(query: needle, in: haystack)
+            }
+            return nil
+        }
+    }
+
     private func materializeResult(
         record: CompactFileRecord,
         score: Double,
         lowerKeywords: [String]
     ) -> SearchResultItem {
+        let displayName = localizedDisplayNames[record.slot]
+        let highlightTarget = (displayName ?? record.name).lowercased()
         var highlights: [UTF16HighlightRange] = []
         if !lowerKeywords.isEmpty {
             highlights.reserveCapacity(lowerKeywords.count)
             for kw in lowerKeywords {
-                if let range = record.lowerName.range(of: kw) {
-                    let lowerUTF16 = record.lowerName.utf16.distance(from: record.lowerName.startIndex, to: range.lowerBound)
-                    let upperUTF16 = record.lowerName.utf16.distance(from: record.lowerName.startIndex, to: range.upperBound)
+                if let range = highlightTarget.range(of: kw) {
+                    let lowerUTF16 = highlightTarget.utf16.distance(from: highlightTarget.startIndex, to: range.lowerBound)
+                    let upperUTF16 = highlightTarget.utf16.distance(from: highlightTarget.startIndex, to: range.upperBound)
                     highlights.append(UTF16HighlightRange(lowerBound: lowerUTF16, upperBound: upperUTF16))
                 }
             }
@@ -601,6 +651,7 @@ public final class CompactIndexStore: @unchecked Sendable {
             fileID: fileID,
             normalizedPath: fullPath,
             name: record.name,
+            localizedDisplayName: displayName,
             parentPath: parentPath,
             fileExtension: ext,
             size: record.size,
@@ -695,26 +746,40 @@ public final class CompactIndexStore: @unchecked Sendable {
 
     // MARK: - Feature Indexing & Bitmask
 
-    private func indexNameFeatures(lowerName: String, slot: UInt32) {
-        let didContiguous: Bool = lowerName.utf8.withContiguousStorageIfAvailable { buf in
-            indexUTF8Features(buf, slot: slot)
-            return true
-        } ?? false
+    private func indexNameAndAliases(lowerName: String, aliases: [String], slot: UInt32) {
+        seenTrigramScratch.removeAll(keepingCapacity: true)
+        var seenFirstBytes = Set<UInt8>()
+        seenFirstBytes.reserveCapacity(4)
 
-        if !didContiguous {
-            let bytes = Array(lowerName.utf8)
-            bytes.withUnsafeBufferPointer { buf in
-                indexUTF8Features(buf, slot: slot)
+        func processString(_ s: String) {
+            let didContiguous: Bool = s.utf8.withContiguousStorageIfAvailable { buf in
+                indexUTF8Features(buf, slot: slot, seenFirstBytes: &seenFirstBytes)
+                return true
+            } ?? false
+
+            if !didContiguous {
+                let bytes = Array(s.utf8)
+                bytes.withUnsafeBufferPointer { buf in
+                    indexUTF8Features(buf, slot: slot, seenFirstBytes: &seenFirstBytes)
+                }
             }
+        }
+
+        processString(lowerName)
+        for alias in aliases {
+            processString(alias)
         }
     }
 
-    private func indexUTF8Features(_ buf: UnsafeBufferPointer<UInt8>, slot: UInt32) {
-        if let first = buf.first {
+    private func indexUTF8Features(
+        _ buf: UnsafeBufferPointer<UInt8>,
+        slot: UInt32,
+        seenFirstBytes: inout Set<UInt8>
+    ) {
+        if let first = buf.first, seenFirstBytes.insert(first).inserted {
             prefixBuckets[Int(first)].append(slot)
         }
         guard buf.count >= 3 else { return }
-        seenTrigramScratch.removeAll(keepingCapacity: true)
         for i in 0...(buf.count - 3) {
             let tg = (UInt32(buf[i]) << 16) | (UInt32(buf[i + 1]) << 8) | UInt32(buf[i + 2])
             if seenTrigramScratch.insert(tg).inserted {

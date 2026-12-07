@@ -60,6 +60,17 @@ struct ResultRowView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
 
+                        if let localized = item.localizedDisplayName, !localized.isEmpty {
+                            Text(item.name)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.primary.opacity(0.06))
+                                .clipShape(.rect(cornerRadius: 4))
+                                .lineLimit(1)
+                        }
+
                         if let tags = activeMetadata?.tags, !tags.isEmpty {
                             HStack(spacing: 3) {
                                 ForEach(tags.prefix(3), id: \.name) { tag in
@@ -173,8 +184,9 @@ struct ResultRowView: View {
     }
 
     private var highlightedFileName: AttributedString {
-        var attr = AttributedString(item.name)
-        let utf16View = item.name.utf16
+        let displayTarget = item.localizedDisplayName ?? item.name
+        var attr = AttributedString(displayTarget)
+        let utf16View = displayTarget.utf16
         for range in item.nameHighlights {
             guard range.lowerBound >= 0,
                   range.upperBound <= utf16View.count,

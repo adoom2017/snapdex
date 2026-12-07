@@ -22,7 +22,9 @@ public final class FastIndexEngine: @unchecked Sendable {
             ino: UInt64,
             isDir: Bool,
             isHidden: Bool,
-            isPkg: Bool
+            isPkg: Bool,
+            localizedDisplayName: String?,
+            searchAliases: [String]
         )
         case remove(normalizedPath: String)
     }
@@ -106,6 +108,9 @@ public final class FastIndexEngine: @unchecked Sendable {
                 if FTSFileScanner.defaultExcludedDirectoryNames.contains(name) { continue }
                 let isDir = (st.st_mode & S_IFMT) == S_IFDIR
                 let isPkg = isDir && FTSFileScanner.packageExtensions.contains(ext)
+                let appAlias: AppAliasInfo? = (isPkg && ext == "app")
+                    ? AppAliasExtractor.extract(forAppPath: path)
+                    : nil
                 ops.append(.upsert(
                     normalizedPath: path,
                     name: name,
@@ -117,7 +122,9 @@ public final class FastIndexEngine: @unchecked Sendable {
                     ino: UInt64(st.st_ino),
                     isDir: isDir,
                     isHidden: name.hasPrefix("."),
-                    isPkg: isPkg
+                    isPkg: isPkg,
+                    localizedDisplayName: appAlias?.localizedDisplayName,
+                    searchAliases: appAlias?.searchAliases ?? []
                 ))
             } else {
                 ops.append(.remove(normalizedPath: path))
@@ -141,7 +148,9 @@ public final class FastIndexEngine: @unchecked Sendable {
                     let ino,
                     let isDir,
                     let isHidden,
-                    let isPkg
+                    let isPkg,
+                    let localizedDisplayName,
+                    let searchAliases
                 ):
                     store.upsert(
                         normalizedPath: normalizedPath,
@@ -154,7 +163,9 @@ public final class FastIndexEngine: @unchecked Sendable {
                         ino: ino,
                         isDirectory: isDir,
                         isHidden: isHidden,
-                        isPackage: isPkg
+                        isPackage: isPkg,
+                        localizedDisplayName: localizedDisplayName,
+                        searchAliases: searchAliases
                     )
                 case .remove(let normalizedPath):
                     store.remove(normalizedPath: normalizedPath)

@@ -25,6 +25,7 @@ public struct SearchResultItem: Identifiable, Equatable, Sendable {
     public let fileID: FileIdentifier?
     public let normalizedPath: String
     public let name: String
+    public let localizedDisplayName: String?
     public let parentPath: String
     public let fileExtension: String
     public let size: Int64
@@ -39,6 +40,7 @@ public struct SearchResultItem: Identifiable, Equatable, Sendable {
         fileID: FileIdentifier?,
         normalizedPath: String,
         name: String,
+        localizedDisplayName: String? = nil,
         parentPath: String,
         fileExtension: String,
         size: Int64,
@@ -54,6 +56,7 @@ public struct SearchResultItem: Identifiable, Equatable, Sendable {
         self.fileID = fileID
         self.normalizedPath = canonical
         self.name = name
+        self.localizedDisplayName = localizedDisplayName
         self.parentPath = parentPath
         self.fileExtension = fileExtension.lowercased()
         self.size = size

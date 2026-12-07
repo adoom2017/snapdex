@@ -135,9 +135,9 @@ public enum SpotlightPredicateCompiler {
             let escaped = escapeValue(keyword)
             guard !escaped.isEmpty else { continue }
             if includeContentForKeywords {
-                clauses.append("(kMDItemFSName == \"*\(escaped)*\"cd || kMDItemTextContent == \"*\(escaped)*\"cd)")
+                clauses.append("(kMDItemFSName == \"*\(escaped)*\"cd || kMDItemDisplayName == \"*\(escaped)*\"cd || kMDItemAlternateNames == \"*\(escaped)*\"cd || kMDItemTextContent == \"*\(escaped)*\"cd)")
             } else {
-                clauses.append("kMDItemFSName == \"*\(escaped)*\"cd")
+                clauses.append("(kMDItemFSName == \"*\(escaped)*\"cd || kMDItemDisplayName == \"*\(escaped)*\"cd || kMDItemAlternateNames == \"*\(escaped)*\"cd)")
             }
         }
         for filter in ast.filters {

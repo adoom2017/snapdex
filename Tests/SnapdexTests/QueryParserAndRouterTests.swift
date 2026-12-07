@@ -84,6 +84,15 @@ struct QueryParserAndRouterTests {
         #expect(SpotlightPredicateCompiler.meetsFallbackMinimumLength(ast: twoCharAST))
 
         let route = QueryRouter.route(ast: twoCharAST, includeContentSearch: false, isFastIndexAvailable: false)
-        #expect(route == .slowOnly(spotlightQuery: "kMDItemFSName == \"*pr*\"cd"))
+        #expect(route == .slowOnly(
+            spotlightQuery: "(kMDItemFSName == \"*pr*\"cd || kMDItemDisplayName == \"*pr*\"cd || kMDItemAlternateNames == \"*pr*\"cd)"
+        ))
+
+        let zhAST = QueryParser.parse("微信")
+        #expect(SpotlightPredicateCompiler.meetsFallbackMinimumLength(ast: zhAST))
+        let zhRoute = QueryRouter.route(ast: zhAST, includeContentSearch: false, isFastIndexAvailable: false)
+        #expect(zhRoute == .slowOnly(
+            spotlightQuery: "(kMDItemFSName == \"*微信*\"cd || kMDItemDisplayName == \"*微信*\"cd || kMDItemAlternateNames == \"*微信*\"cd)"
+        ))
     }
 }

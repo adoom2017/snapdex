@@ -5,7 +5,7 @@ import Foundation
 /// + DirectoryPool + ExtensionPool + Record count + Records.
 public enum IndexSnapshotCodec {
     private static let magic: UInt32 = 0x53445831 // "SDX1"
-    private static let formatVersion: UInt32 = 1
+    private static let formatVersion: UInt32 = 2
 
     public static func defaultSnapshotURL() -> URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -39,8 +39,11 @@ public enum IndexSnapshotCodec {
             appendString(e, to: &data)
         }
 
-        // Active records only
+        // Active records only (remap slots sequentially 0..<activeCount)
         appendUInt32(UInt32(store.activeCount), to: &data)
+        var aliasEntries: [(slot: UInt32, displayName: String?, aliases: [String])] = []
+        var compactSlot: UInt32 = 0
+
         for idx in store.records.indices {
             if store.tombstones[idx] { continue }
             let rec = store.records[idx]
@@ -52,6 +55,24 @@ public enum IndexSnapshotCodec {
             appendInt32(rec.dev, to: &data)
             appendUInt64(rec.ino, to: &data)
             appendString(rec.name, to: &data)
+
+            let display = store.localizedDisplayNames[rec.slot]
+            let aliases = store.searchAliasesBySlot[rec.slot] ?? []
+            if display != nil || !aliases.isEmpty {
+                aliasEntries.append((compactSlot, display, aliases))
+            }
+            compactSlot += 1
+        }
+
+        // Sparse app/bilingual alias table
+        appendUInt32(UInt32(aliasEntries.count), to: &data)
+        for entry in aliasEntries {
+            appendUInt32(entry.slot, to: &data)
+            appendString(entry.displayName ?? "", to: &data)
+            appendUInt32(UInt32(entry.aliases.count), to: &data)
+            for alias in entry.aliases {
+                appendString(alias, to: &data)
+            }
         }
 
         try data.write(to: url, options: .atomic)
@@ -85,12 +106,10 @@ public enum IndexSnapshotCodec {
         }
 
         let recordCount = Int(try readUInt32(from: data, cursor: &cursor))
-        let dirPool = DirectoryPool(paths: dirs)
-        let extPool = ExtensionPool(extensions: exts)
-        let store = CompactIndexStore(directories: dirPool, extensions: extPool)
-        store.reserveCapacity(recordCount)
+        var rawRecords: [(parentID: UInt32, extID: UInt16, flags: UInt8, size: Int64, modifiedAt: Int64, dev: Int32, ino: UInt64, name: String)] = []
+        rawRecords.reserveCapacity(recordCount)
 
-        for slot in 0..<recordCount {
+        for _ in 0..<recordCount {
             let parentID = try readUInt32(from: data, cursor: &cursor)
             let extID = try readUInt16(from: data, cursor: &cursor)
             let flags = try readUInt8(from: data, cursor: &cursor)
@@ -99,24 +118,61 @@ public enum IndexSnapshotCodec {
             let dev = try readInt32(from: data, cursor: &cursor)
             let ino = try readUInt64(from: data, cursor: &cursor)
             let name = try readString(from: data, cursor: &cursor)
+            rawRecords.append((parentID, extID, flags, size, modifiedAt, dev, ino, name))
+        }
 
-            let lowerName = name.lowercased()
+        let aliasEntryCount = Int(try readUInt32(from: data, cursor: &cursor))
+        var aliasBySlot: [UInt32: (display: String?, aliases: [String])] = [:]
+        aliasBySlot.reserveCapacity(aliasEntryCount)
+        for _ in 0..<aliasEntryCount {
+            let slot = try readUInt32(from: data, cursor: &cursor)
+            let displayRaw = try readString(from: data, cursor: &cursor)
+            let count = Int(try readUInt32(from: data, cursor: &cursor))
+            var aliases: [String] = []
+            aliases.reserveCapacity(count)
+            for _ in 0..<count {
+                aliases.append(try readString(from: data, cursor: &cursor))
+            }
+            aliasBySlot[slot] = (displayRaw.isEmpty ? nil : displayRaw, aliases)
+        }
+
+        let dirPool = DirectoryPool(paths: dirs)
+        let extPool = ExtensionPool(extensions: exts)
+        let store = CompactIndexStore(directories: dirPool, extensions: extPool)
+        store.reserveCapacity(recordCount)
+
+        for (idx, raw) in rawRecords.enumerated() {
+            let slot = UInt32(idx)
+            let lowerName = raw.name.lowercased()
+            var charMask = CompactIndexStore.computeCharMask(lowerName)
+            let aliasInfo = aliasBySlot[slot]
+            if let aliases = aliasInfo?.aliases {
+                for alias in aliases {
+                    charMask |= CompactIndexStore.computeCharMask(alias)
+                }
+            }
+
             let record = CompactFileRecord(
-                slot: UInt32(slot),
-                parentID: parentID,
-                extID: extID,
-                flags: flags,
-                name: name,
+                slot: slot,
+                parentID: raw.parentID,
+                extID: raw.extID,
+                flags: raw.flags,
+                name: raw.name,
                 lowerName: lowerName,
-                charMask: CompactIndexStore.computeCharMask(lowerName),
-                size: size,
-                modifiedAt: modifiedAt,
-                dev: dev,
-                ino: ino
+                charMask: charMask,
+                size: raw.size,
+                modifiedAt: raw.modifiedAt,
+                dev: raw.dev,
+                ino: raw.ino
             )
-            let parent = dirPool.path(for: parentID)
-            let fullPath = parent == "/" ? "/" + name : parent + "/" + name
-            store.appendFromSnapshot(record, fullPath: fullPath)
+            let parent = dirPool.path(for: raw.parentID)
+            let fullPath = parent == "/" ? "/" + raw.name : parent + "/" + raw.name
+            store.appendFromSnapshot(
+                record,
+                fullPath: fullPath,
+                localizedDisplayName: aliasInfo?.display,
+                searchAliases: aliasInfo?.aliases ?? []
+            )
         }
 
         return store

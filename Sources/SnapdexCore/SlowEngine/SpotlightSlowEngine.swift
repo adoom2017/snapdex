@@ -114,6 +114,7 @@ public final class SpotlightSlowEngine: @unchecked Sendable {
         let valueAttrs = [
             kMDItemPath,
             kMDItemFSName,
+            kMDItemDisplayName,
             kMDItemFSSize,
             kMDItemFSContentChangeDate,
             kMDItemContentType
@@ -125,7 +126,7 @@ public final class SpotlightSlowEngine: @unchecked Sendable {
         }
 
         if scopes.isEmpty {
-            MDQuerySetSearchScope(mdQuery, [kMDQueryScopeHome, "/Applications" as CFString] as CFArray, 0)
+            MDQuerySetSearchScope(mdQuery, [kMDQueryScopeHome, "/Applications" as CFString, "/System/Applications" as CFString] as CFArray, 0)
         } else {
             MDQuerySetSearchScope(mdQuery, scopes.map { $0 as CFString } as CFArray, 0)
         }
@@ -217,6 +218,7 @@ public final class SpotlightSlowEngine: @unchecked Sendable {
         let batchAttrKeys = [
             kMDItemPath,
             kMDItemFSName,
+            kMDItemDisplayName,
             kMDItemFSSize,
             kMDItemFSContentChangeDate,
             kMDItemContentType
@@ -233,6 +235,9 @@ public final class SpotlightSlowEngine: @unchecked Sendable {
             let (parentPath, fallbackName, ext) = PathNormalizer.splitParentAndName(normalizedPath)
 
             let name = (attrs[kMDItemFSName as String] as? String) ?? fallbackName
+            let display = attrs[kMDItemDisplayName as String] as? String
+            let stem = name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+            let localizedDisplayName: String? = (display != nil && display != name && display != stem) ? display : nil
             let size = (attrs[kMDItemFSSize as String] as? NSNumber)?.int64Value ?? 0
             let modDate = (attrs[kMDItemFSContentChangeDate as String] as? Date) ?? Date(timeIntervalSince1970: 0)
             let contentType = attrs[kMDItemContentType as String] as? String
@@ -244,6 +249,7 @@ public final class SpotlightSlowEngine: @unchecked Sendable {
                 fileID: fileID,
                 normalizedPath: normalizedPath,
                 name: name,
+                localizedDisplayName: localizedDisplayName,
                 parentPath: parentPath,
                 fileExtension: ext,
                 size: size,

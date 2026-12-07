@@ -114,7 +114,9 @@ public final class SearchCoordinator {
             "\(home)/Desktop",
             "\(home)/Downloads",
             "\(home)/Projects",
-            "/Applications"
+            "\(home)/Applications",
+            "/Applications",
+            "/System/Applications"
         ].filter { FileManager.default.fileExists(atPath: $0) }
     }
 
