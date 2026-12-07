@@ -28,6 +28,11 @@
 # 运行全部单元测试与 50,000 条记录毫秒级基准测试
 swift test
 
-# 生成应用图标并打包 Release 版 build/Snapdex.app
+# 生成应用图标、使用 Developer ID 正式签名并打包 build/Snapdex.app 与 build/Snapdex-1.0.0.dmg
 chmod +x scripts/build_app.sh && ./scripts/build_app.sh
+
+# 可选：指定版本、强制 ad-hoc 签名、仅构建 App 或提交 Apple 公证
+./scripts/build_app.sh --version 1.0.1 --build-number 2
+./scripts/build_app.sh --adhoc --no-dmg
+./scripts/build_app.sh --notarize --notary-profile "AC_PASSWORD"
 ```
